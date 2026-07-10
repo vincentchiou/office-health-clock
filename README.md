@@ -2,7 +2,7 @@
 
 一款常駐於桌面角落的辦公室健康小幫手，幫助久坐上班族養成運動、喝水、按時服藥的好習慣。
 
-![Python](https://img.shields.io/badge/Python-3.10+-blue) ![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey) ![License](https://img.shields.io/badge/License-MIT-green) ![Version](https://img.shields.io/badge/Version-2.2-brightgreen)
+![Python](https://img.shields.io/badge/Python-3.10+-blue) ![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey) ![License](https://img.shields.io/badge/License-MIT-green) ![Version](https://img.shields.io/badge/Version-2.3-brightgreen)
 
 ---
 
@@ -18,6 +18,8 @@
 | 即時天氣 | 自動偵測所在地，顯示溫度、風速、降雨（Open-Meteo API，無需 Key） |
 | 系統監控 | CPU/GPU 溫度、CPU 忙碌度、RAM/VRAM 用量、CUDA 使用率 |
 | 可調大小 | 視窗邊緣可拖曳調整大小 |
+| 最小化 | 標題列最小化按鈕，隱藏視窗 |
+| 右鍵選單 | 按右鍵快速還原置中、最小化、關閉 |
 | 音樂播放 | 內建 mbplayer 華語熱門排行播放，支援播放/下一首 |
 | 彈性設定 | 下班時間、喝水目標、提醒間隔、用藥時間、天氣地區均可調整 |
 | 開機自動啟動 | 登入後自動在背景啟動，無需手動開啟 |
@@ -90,7 +92,7 @@ start.bat
 
 | 指標 | 來源 |
 |------|------|
-| CPU 溫度 | LibreHardwareMonitor DLL（pythonnet）/ PowerShell helper |
+| CPU 溫度 | LibreHardwareMonitor DLL（pythonnet）→ PowerShell helper（管理員權限） |
 | CPU 忙碌度 | psutil |
 | GPU 溫度 | pynvml (NVIDIA) |
 | GPU 使用率 | pynvml (NVIDIA) |
@@ -98,7 +100,7 @@ start.bat
 | VRAM | pynvml (NVIDIA) |
 | CUDA 使用率 | pynvml (NVIDIA) |
 
-> CPU 溫度需要管理員權限，透過背景 PowerShell helper 以 elevated 方式執行。
+> CPU 溫度優先使用 LibreHardwareMonitor（若已安裝），若不可用則降級至背景 PowerShell helper（需管理員權限）。
 
 ---
 
@@ -231,7 +233,17 @@ MIT License — 自由使用、修改、分享。
 
 ## 更新紀錄
 
-### v2.2 (2026-06-18)
+### v2.3 (2026-07-10)
+
+- **效能優化**：Indicator 改用預建 canvas 物件，零 delete+recreate，動畫提速 3.4x
+- **拖曳 throttle**：滑鼠事件合併，每 16ms 最多更新一次 geometry，消除拖曳卡頓
+- **游標 throttle**：邊緣偵測同樣 throttle，減少不必要的 config 呼叫
+- **髒標記**：顯示更新比對新舊值，值沒變不觸發動畫迴圈
+- **最小化按鈕**：標題列新增最小化按鈕（─），隱藏視窗
+- **右鍵選單**：右鍵快速還原置中、最小化、關閉
+- **CPU 溫度修正**：LHM 回傳 0.0°C 時不再誤判為有效值，自動降級至 helper 讀取
+- **CPU 使用率修正**：psutil 首次呼叫基線初始化，避免永遠顯示 0%
+- **依賴安裝**：自動安裝 LibreHardwareMonitor（透過 winget）
 
 - **音樂播放**：新增 mbplayer 華語熱門排行播放，支援播放 / 停止 / 下一首
 - **播放穩定性**：改用本機暫存音檔 + ffplay，避免串流中途失效

@@ -11,7 +11,7 @@ WEEKDAYS = ["週一", "週二", "週三", "週四", "週五", "週六", "週日"
 
 
 class CircleIndicator:
-    """Enhanced circular progress indicator with glowing arcs"""
+    """Circular progress indicator — pre-created canvas items, zero delete+recreate."""
     
     def __init__(self, parent, size=80, color=config.COLOR_WATER, bg_color=config.SYS_BAR_BG):
         self.size = size
@@ -22,6 +22,53 @@ class CircleIndicator:
         self.progress = 0
         self.target_progress = 0
         self.animation_id = None
+        self._init_items()
+
+    def _init_items(self):
+        """Pre-create all canvas items once. Updated via coords/itemconfig."""
+        s = self.size
+        cx, cy = s // 2, s // 2
+        r = s // 2 - 12
+
+        # Track (background ring)
+        self._track = self.canvas.create_arc(
+            cx - r, cy - r, cx + r, cy + r,
+            start=90, extent=359.99, style="arc",
+            outline=self.bg_color, width=config.ARC_WIDTH_MAIN)
+
+        # Glow layers (3 items, hidden initially via extent=0)
+        self._glows = []
+        for i in range(config.ARC_GLOW_LAYERS, 0, -1):
+            gr = r + i * 3
+            gw = max(1, config.ARC_WIDTH_GLOW - i)
+            gid = self.canvas.create_arc(
+                cx - gr, cy - gr, cx + gr, cy + gr,
+                start=90, extent=0, style="arc",
+                outline=self.color, width=gw)
+            self._glows.append(gid)
+
+        # Inner glow
+        ir = r - 2
+        self._inner_glow = self.canvas.create_arc(
+            cx - ir, cy - ir, cx + ir, cy + ir,
+            start=90, extent=0, style="arc",
+            outline=brighten(self.color, 0.4), width=3)
+
+        # Main progress arc
+        self._arc = self.canvas.create_arc(
+            cx - r, cy - r, cx + r, cy + r,
+            start=90, extent=0, style="arc",
+            outline=self.color, width=config.ARC_WIDTH_MAIN)
+
+        # Tip (bright dot + glow ring)
+        tip_r = config.ARC_WIDTH_MAIN // 2 + 2
+        self._tip = self.canvas.create_oval(0, 0, 0, 0, fill="", outline="")
+        self._tip_glow = self.canvas.create_oval(0, 0, 0, 0, fill="", outline="")
+
+        # Center text
+        self._text = self.canvas.create_text(cx, cy, text="0%",
+                                              font=config.FONT_CIRCLE,
+                                              fill=config.TEXT_PRIMARY)
         
     def pack(self, **kwargs):
         self.canvas.pack(**kwargs)
@@ -43,72 +90,54 @@ class CircleIndicator:
         self.animation_id = self.canvas.after(30, self._animate_progress)
         
     def _draw(self):
-        self.canvas.delete("all")
-        cx, cy = self.size // 2, self.size // 2
-        radius = self.size // 2 - 12
-        main_w = config.ARC_WIDTH_MAIN
-        glow_w = config.ARC_WIDTH_GLOW
+        s = self.size
+        cx, cy = s // 2, s // 2
+        r = s // 2 - 12
+        p = self.progress
 
-        # Background circle (track)
-        self._draw_arc(cx, cy, radius, 1.0, self.bg_color, width=main_w)
+        if p <= 0:
+            extent = 0
+            for gid in self._glows:
+                self.canvas.itemconfig(gid, extent=0)
+            self.canvas.itemconfig(self._inner_glow, extent=0)
+            self.canvas.itemconfig(self._arc, extent=0)
+            self.canvas.coords(self._tip, 0, 0, 0, 0)
+            self.canvas.coords(self._tip_glow, 0, 0, 0, 0)
+        else:
+            extent = 360 * p
 
-        if self.progress > 0:
-            # Glow layers (larger radius, lower opacity via stipple)
-            for i in range(config.ARC_GLOW_LAYERS, 0, -1):
-                r = radius + i * 3
-                w = max(1, glow_w - i)
-                self._draw_arc(cx, cy, r, self.progress, self.color, width=w)
+            # Glow layers
+            for idx, gid in enumerate(self._glows):
+                i = config.ARC_GLOW_LAYERS - idx  # 3,2,1
+                gr = r + i * 3
+                self.canvas.coords(gid, cx - gr, cy - gr, cx + gr, cy + gr)
+                self.canvas.itemconfig(gid, extent=extent)
 
             # Inner glow
-            if config.INDICATOR_INNER_GLOW:
-                self._draw_arc(cx, cy, radius - 2, self.progress,
-                               self._brighten(self.color, 0.4), width=3)
+            ir = r - 2
+            self.canvas.coords(self._inner_glow, cx - ir, cy - ir, cx + ir, cy + ir)
+            self.canvas.itemconfig(self._inner_glow, extent=extent)
 
-            # Main progress arc
-            self._draw_arc(cx, cy, radius, self.progress, self.color, width=main_w)
+            # Main arc
+            self.canvas.coords(self._arc, cx - r, cy - r, cx + r, cy + r)
+            self.canvas.itemconfig(self._arc, extent=extent)
 
-            # Bright tip at end of arc
-            self._draw_tip(cx, cy, radius, self.progress, self.color)
+            # Tip position
+            angle = math.radians(90 - 360 * p)
+            tx = cx + r * math.cos(angle)
+            ty = cy - r * math.sin(angle)
+            tr = config.ARC_WIDTH_MAIN // 2 + 2
+            self.canvas.coords(self._tip, tx - tr, ty - tr, tx + tr, ty + tr)
+            self.canvas.itemconfig(self._tip, fill=brighten(self.color, 0.6), outline="")
+            self.canvas.coords(self._tip_glow, tx - tr - 3, ty - tr - 3, tx + tr + 3, ty + tr + 3)
+            self.canvas.itemconfig(self._tip_glow, fill="", outline=self.color, width=1)
 
-        # Center text
-        text = f"{int(self.progress * 100)}%"
-        self.canvas.create_text(cx, cy, text=text,
-                               font=config.FONT_CIRCLE, fill=config.TEXT_PRIMARY)
-        
-    def _draw_arc(self, cx, cy, radius, progress, color, width=8):
-        start_angle = 90
-        extent = 360 * progress
-        points = []
-        steps = max(3, int(40 * progress))
-        for i in range(steps + 1):
-            angle = math.radians(start_angle - (extent * i / steps))
-            x = cx + radius * math.cos(angle)
-            y = cy - radius * math.sin(angle)
-            points.append((x, y))
-        for i in range(len(points) - 1):
-            self.canvas.create_line(points[i], points[i+1],
-                                   fill=color, width=width, capstyle=tk.ROUND)
-
-    def _draw_tip(self, cx, cy, radius, progress, color):
-        """Draw a bright dot at the arc tip"""
-        angle = math.radians(90 - 360 * progress)
-        x = cx + radius * math.cos(angle)
-        y = cy - radius * math.sin(angle)
-        bright = self._brighten(color, 0.6)
-        r = config.ARC_WIDTH_MAIN // 2 + 2
-        self.canvas.create_oval(x - r, y - r, x + r, y + r,
-                               fill=bright, outline="", tags="tip")
-        # Glow around tip
-        self.canvas.create_oval(x - r - 3, y - r - 3, x + r + 3, y + r + 3,
-                               fill="", outline=color, width=1, tags="tip")
-
-    @staticmethod
-    def _brighten(hex_color, amount):
-        return brighten(hex_color, amount)
+        # Text (always update)
+        self.canvas.itemconfig(self._text, text=f"{int(p * 100)}%")
 
 
 class GaugeIndicator:
-    """Enhanced gauge indicator with glowing semicircle and animated needle"""
+    """Gauge indicator — pre-created canvas items, zero delete+recreate."""
     
     def __init__(self, parent, size=100, color=config.COLOR_TIMER):
         self.size = size
@@ -119,6 +148,60 @@ class GaugeIndicator:
         self.target_progress = 0
         self.current_needle_angle = 180
         self.animation_id = None
+        self._init_items()
+
+    def _init_items(self):
+        """Pre-create all canvas items once."""
+        s = self.size
+        cx, cy = s // 2, s // 2 + 8
+        r = s // 2 - 16
+        self._cx, self._cy, self._r = cx, cy, r
+
+        # Track (background semicircle)
+        self._track = self.canvas.create_arc(
+            cx - r, cy - r, cx + r, cy + r,
+            start=0, extent=180, style="arc",
+            outline=config.SYS_BAR_BG, width=config.ARC_WIDTH_MAIN)
+
+        # Glow layers (hidden initially)
+        self._glows = []
+        for i in range(config.ARC_GLOW_LAYERS, 0, -1):
+            gr = r + i * 3
+            gw = max(1, config.ARC_WIDTH_GLOW - i)
+            gid = self.canvas.create_arc(
+                cx - gr, cy - gr, cx + gr, cy + gr,
+                start=0, extent=0, style="arc",
+                outline=self.color, width=gw)
+            self._glows.append(gid)
+
+        # Inner glow
+        ir = r - 2
+        self._inner_glow = self.canvas.create_arc(
+            cx - ir, cy - ir, cx + ir, cy + ir,
+            start=0, extent=0, style="arc",
+            outline=brighten(self.color, 0.4), width=3)
+
+        # Main arc
+        self._arc = self.canvas.create_arc(
+            cx - r, cy - r, cx + r, cy + r,
+            start=0, extent=0, style="arc",
+            outline=self.color, width=config.ARC_WIDTH_MAIN)
+
+        # Needle shadow + body + center dots
+        self._needle_shadow = self.canvas.create_line(0, 0, 0, 0,
+                                                       fill="#000000", width=4, capstyle=tk.ROUND)
+        self._needle_body = self.canvas.create_line(0, 0, 0, 0,
+                                                     fill=self.color, width=3, capstyle=tk.ROUND)
+        self._needle_dot = self.canvas.create_oval(cx - 5, cy - 5, cx + 5, cy + 5,
+                                                    fill=self.color, outline="", width=0)
+        bright = brighten(self.color, 0.5)
+        self._needle_bright = self.canvas.create_oval(cx - 3, cy - 3, cx + 3, cy + 3,
+                                                       fill=bright, outline="", width=0)
+
+        # Center text
+        self._text = self.canvas.create_text(cx, cy - 8, text="0%",
+                                              font=config.FONT_CIRCLE,
+                                              fill=config.TEXT_PRIMARY)
         
     def pack(self, **kwargs):
         self.canvas.pack(**kwargs)
@@ -143,73 +226,53 @@ class GaugeIndicator:
         self.animation_id = self.canvas.after(30, self._animate_gauge)
         
     def _draw(self):
-        self.canvas.delete("all")
-        cx, cy = self.size // 2, self.size // 2 + 8
-        radius = self.size // 2 - 16
-        main_w = config.ARC_WIDTH_MAIN
-        glow_w = config.ARC_WIDTH_GLOW
+        cx, cy, r = self._cx, self._cy, self._r
+        p = self.progress
 
-        # Background semicircle
-        self._draw_semicircle(cx, cy, radius, 1.0, config.SYS_BAR_BG, width=main_w)
+        if p <= 0:
+            for gid in self._glows:
+                self.canvas.itemconfig(gid, extent=0)
+            self.canvas.itemconfig(self._inner_glow, extent=0)
+            self.canvas.itemconfig(self._arc, extent=0)
+        else:
+            extent = 180 * p
 
-        if self.progress > 0:
             # Glow layers
-            for i in range(config.ARC_GLOW_LAYERS, 0, -1):
-                r = radius + i * 3
-                w = max(1, glow_w - i)
-                self._draw_semicircle(cx, cy, r, self.progress, self.color, width=w)
+            for idx, gid in enumerate(self._glows):
+                i = config.ARC_GLOW_LAYERS - idx
+                gr = r + i * 3
+                self.canvas.coords(gid, cx - gr, cy - gr, cx + gr, cy + gr)
+                self.canvas.itemconfig(gid, extent=extent)
 
             # Inner glow
-            self._draw_semicircle(cx, cy, radius - 2, self.progress,
-                                  CircleIndicator._brighten(self.color, 0.4), width=3)
+            ir = r - 2
+            self.canvas.coords(self._inner_glow, cx - ir, cy - ir, cx + ir, cy + ir)
+            self.canvas.itemconfig(self._inner_glow, extent=extent)
 
             # Main arc
-            self._draw_semicircle(cx, cy, radius, self.progress, self.color, width=main_w)
+            self.canvas.coords(self._arc, cx - r, cy - r, cx + r, cy + r)
+            self.canvas.itemconfig(self._arc, extent=extent)
 
         # Needle with smooth rotation
-        target_angle = 180 + 180 * self.progress
+        target_angle = 180 + 180 * p
         self.current_needle_angle += (target_angle - self.current_needle_angle) * 0.12
-        self._draw_needle(cx, cy, radius - 10, self.current_needle_angle, self.color)
-        
-        # Center text
-        text = f"{int(self.progress * 100)}%"
-        self.canvas.create_text(cx, cy - 8, text=text,
-                               font=config.FONT_CIRCLE, fill=config.TEXT_PRIMARY)
-        
-    def _draw_semicircle(self, cx, cy, radius, progress, color, width=10):
-        start_angle = 180
-        extent = 180 * progress
-        points = []
-        steps = max(3, int(36 * progress))
-        for i in range(steps + 1):
-            angle = math.radians(start_angle + (extent * i / steps))
-            x = cx + radius * math.cos(angle)
-            y = cy - radius * math.sin(angle)
-            points.append((x, y))
-        for i in range(len(points) - 1):
-            self.canvas.create_line(points[i], points[i+1],
-                                   fill=color, width=width, capstyle=tk.ROUND)
-    
-    def _draw_needle(self, cx, cy, length, angle_degrees, color):
-        angle = math.radians(angle_degrees)
-        x = cx + length * math.cos(angle)
-        y = cy - length * math.sin(angle)
-        
-        # Needle shadow
-        self.canvas.create_line(cx + 1, cy + 1, x + 1, y + 1,
-                               fill="#000000", width=4, capstyle=tk.ROUND)
-        # Needle body
-        self.canvas.create_line(cx, cy, x, y, fill=color, width=3, capstyle=tk.ROUND)
-        # Needle center dot
-        self.canvas.create_oval(cx - 5, cy - 5, cx + 5, cy + 5,
-                               fill=color, outline="", width=0)
-        bright = CircleIndicator._brighten(color, 0.5)
-        self.canvas.create_oval(cx - 3, cy - 3, cx + 3, cy + 3,
-                               fill=bright, outline="", width=0)
+        needle_len = r - 10
+        angle = math.radians(self.current_needle_angle)
+        nx = cx + needle_len * math.cos(angle)
+        ny = cy - needle_len * math.sin(angle)
+
+        self.canvas.coords(self._needle_shadow, cx + 1, cy + 1, nx + 1, ny + 1)
+        self.canvas.coords(self._needle_body, cx, cy, nx, ny)
+        self.canvas.itemconfig(self._needle_body, fill=self.color)
+        bright = brighten(self.color, 0.5)
+        self.canvas.itemconfig(self._needle_bright, fill=bright)
+
+        # Text
+        self.canvas.itemconfig(self._text, text=f"{int(p * 100)}%")
 
 
 class SystemMetricCard:
-    """Compact icon card with a progress bar for system metrics."""
+    """Compact icon card with a progress bar for system metrics (pre-created items)."""
 
     def __init__(self, parent, title: str, icon: str, accent_color: str):
         self._title = title
@@ -253,38 +316,52 @@ class SystemMetricCard:
             bd=0,
         )
         self._bar.pack(fill="x", padx=8, pady=(1, 6))
+
+        # Pre-create bar items (updated via coords, never deleted)
+        self._bar_bg = self._bar.create_rectangle(0, 0, 0, 0, fill=config.SYS_BAR_EMPTY, outline="")
+        self._bar_fill = self._bar.create_rectangle(0, 0, 0, 0, fill=accent_color, outline="")
+        self._bar_cap = self._bar.create_oval(0, 0, 0, 0, fill=accent_color, outline="")
+
         self._bar.bind("<Configure>", lambda e: self._draw_bar())
 
     def grid(self, **kwargs):
         self.frame.grid(**kwargs)
 
     def update(self, value_text: str, ratio: float | None, accent_color: str | None = None):
+        new_ratio = 0.0 if ratio is None else max(0.0, min(1.0, ratio))
+        new_color = accent_color if accent_color is not None else self._accent_color
+        if (value_text == self._value_text and
+                new_ratio == self._ratio and
+                new_color == self._accent_color):
+            return
         self._value_var.set(value_text)
         self._value_text = value_text
-        self._ratio = 0.0 if ratio is None else max(0.0, min(1.0, ratio))
+        self._ratio = new_ratio
         if accent_color is not None:
             self._accent_color = accent_color
         self._draw_bar()
 
     def _draw_bar(self):
-        self._bar.delete("all")
         w = self._bar.winfo_width()
         h = self._bar.winfo_height()
         if w <= 2 or h <= 2:
             return
 
-        bg = config.SYS_BAR_EMPTY
-        fg = self._accent_color
+        # Background (always full width)
+        self._bar.coords(self._bar_bg, 2, 1, w - 2, h - 1)
+        self._bar.itemconfig(self._bar_bg, fill=config.SYS_BAR_EMPTY)
 
-        self._bar.create_rectangle(2, 1, w - 2, h - 1, fill=bg, outline="")
         fill_w = int((w - 4) * self._ratio)
         if fill_w > 0:
-            self._bar.create_rectangle(2, 1, 2 + fill_w, h - 1, fill=fg, outline="")
-
-        # End cap for a more polished look
-        cap_x = min(w - 3, 2 + fill_w)
-        if fill_w > 0:
-            self._bar.create_oval(cap_x - 3, 0, cap_x + 3, h, fill=fg, outline="")
+            self._bar.coords(self._bar_fill, 2, 1, 2 + fill_w, h - 1)
+            self._bar.itemconfig(self._bar_fill, fill=self._accent_color, outline="")
+            cap_x = min(w - 3, 2 + fill_w)
+            self._bar.coords(self._bar_cap, cap_x - 3, 0, cap_x + 3, h)
+            self._bar.itemconfig(self._bar_cap, fill=self._accent_color, outline="")
+        else:
+            # Hide fill when empty
+            self._bar.coords(self._bar_fill, 0, 0, 0, 0)
+            self._bar.coords(self._bar_cap, 0, 0, 0, 0)
 
 
 class ClockWindow:
@@ -432,24 +509,25 @@ class ClockWindow:
         self._build_sys_area()
         self._setup_drag()
         self._start_pulse_border()
+        self._setup_context_menu()
 
     def _start_pulse_border(self):
-        """Start pulsing border color animation"""
+        """Start pulsing border color animation (cached RGB)"""
+        self._pulse_rgb_cache = (
+            hex_to_rgb(config.BORDER_PULSE_1),
+            hex_to_rgb(config.BORDER_PULSE_2),
+            hex_to_rgb(config.BORDER_PULSE_3),
+        )
         self._pulse_border()
 
     def _pulse_border(self):
-        """Animate border color through gradient palette"""
-        import math
+        """Animate border color through gradient palette (optimized)"""
         self._pulse_phase += config.PULSE_BORDER_SPEED
         if self._pulse_phase > 2 * math.pi:
             self._pulse_phase -= 2 * math.pi
 
-        p = self._pulse_phase
-        c1 = self._hex_to_rgb(config.BORDER_PULSE_1)
-        c2 = self._hex_to_rgb(config.BORDER_PULSE_2)
-        c3 = self._hex_to_rgb(config.BORDER_PULSE_3)
-
-        t = (math.sin(p) + 1) / 2
+        c1, c2, c3 = self._pulse_rgb_cache
+        t = (math.sin(self._pulse_phase) + 1) / 2
         if t < 0.5:
             t2 = t * 2
             r = int(c1[0] + (c2[0] - c1[0]) * t2)
@@ -461,13 +539,51 @@ class ClockWindow:
             g = int(c2[1] + (c3[1] - c2[1]) * t2)
             b = int(c2[2] + (c3[2] - c2[2]) * t2)
 
-        color = f"#{r:02x}{g:02x}{b:02x}"
-        self._border_frame.config(bg=color)
+        self._border_frame.config(bg=f"#{r:02x}{g:02x}{b:02x}")
         self._root.after(80, self._pulse_border)
 
-    @staticmethod
-    def _hex_to_rgb(hex_color):
-        return hex_to_rgb(hex_color)
+    # ── 最小化 / 還原 / 右選單 ─────────────────────────
+
+    def _minimize(self):
+        """隱藏視窗（overrideredirect 無法用 iconify，改用 withdraw）"""
+        self._root.withdraw()
+
+    def _restore_center(self):
+        """還原視窗並置中螢幕"""
+        self._root.deiconify()
+        self._root.attributes("-topmost", True)
+        self._root.update_idletasks()
+        sw = self._root.winfo_screenwidth()
+        sh = self._root.winfo_screenheight()
+        w = self._root.winfo_reqwidth()
+        h = self._root.winfo_reqheight()
+        x = (sw - w) // 2
+        y = (sh - h) // 2
+        self._root.geometry(f"{w}x{h}+{x}+{y}")
+        self._root.update_idletasks()
+
+    def _setup_context_menu(self):
+        """右鍵選單：還原置中 / 最小化 / 關閉"""
+        self._context_menu = tk.Menu(self._root, tearoff=0,
+                                     bg=config.BG_SECONDARY, fg=config.TEXT_PRIMARY,
+                                     activebackground=config.BTN_PRIMARY,
+                                     activeforeground="white",
+                                     font=config.FONT_BTN, relief="flat")
+        self._context_menu.add_command(label="⊙ 還原置中", command=self._restore_center)
+        self._context_menu.add_command(label="─ 最小化", command=self._minimize)
+        self._context_menu.add_separator()
+        self._context_menu.add_command(label="✕ 關閉", command=lambda: (self.destroy(), self._on_close()))
+
+        # 右鍵觸發（整個視窗）
+        self._root.bind("<Button-3>", self._show_context_menu)
+        self._main.bind("<Button-3>", self._show_context_menu)
+
+    def _show_context_menu(self, event):
+        """在滑鼠位置顯示右鍵選單"""
+        try:
+            self._context_menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self._context_menu.grab_release()
 
     def _build_titlebar(self):
         bar = tk.Frame(self._main, bg=config.BG_SECONDARY, height=32)
@@ -482,6 +598,15 @@ class ClockWindow:
         close_btn.bind("<Button-1>", lambda e: (self.destroy(), self._on_close()))
         close_btn.bind("<Enter>", lambda e: close_btn.config(fg=config.CLOSE_HOVER, bg=config.BG_TERTIARY))
         close_btn.bind("<Leave>", lambda e: close_btn.config(fg=config.CLOSE_COLOR, bg=config.BG_SECONDARY))
+
+        # 最小化按鈕
+        min_btn = tk.Label(bar, text="─", font=("Segoe UI", 10, "bold"),
+                           fg=config.TEXT_SECONDARY, bg=config.BG_SECONDARY,
+                           cursor="hand2", padx=8, pady=2)
+        min_btn.pack(side="left", padx=(0, 0))
+        min_btn.bind("<Button-1>", lambda e: self._minimize())
+        min_btn.bind("<Enter>", lambda e: min_btn.config(fg=config.TEXT_PRIMARY, bg=config.BG_TERTIARY))
+        min_btn.bind("<Leave>", lambda e: min_btn.config(fg=config.TEXT_SECONDARY, bg=config.BG_SECONDARY))
 
         # 標題
         tk.Label(bar, text="💝 健康小幫手",
@@ -691,9 +816,11 @@ class ClockWindow:
         self._var_exercise.set(txt)
         self._lbl_exercise.config(fg=color)
         
-        # 更新計時器指示器
+        # 更新計時器指示器（only if value changed）
         progress = 1.0 - (s / total) if total > 0 else 0
-        self._timer_indicator.update(progress, f"{m:02d}:{sec:02d}", color)
+        if not hasattr(self, '_last_exercise_prog') or abs(self._last_exercise_prog - progress) > 0.001:
+            self._last_exercise_prog = progress
+            self._timer_indicator.update(progress, f"{m:02d}:{sec:02d}", color)
 
     def _update_water_display(self):
         total = self._water_total
@@ -705,8 +832,10 @@ class ClockWindow:
 
         self._lbl_water.config(fg=color)
 
-        # 更新喝水指示器
-        self._water_indicator.update(pct, f"{int(pct*100)}%", color)
+        # 更新喝水指示器（only if value changed）
+        if not hasattr(self, '_last_water_pct') or abs(self._last_water_pct - pct) > 0.001:
+            self._last_water_pct = pct
+            self._water_indicator.update(pct, f"{int(pct*100)}%", color)
 
         # 達標慶祝（僅觸發一次）
         if done and not self._water_goal_celebrated:
@@ -719,11 +848,15 @@ class ClockWindow:
         if self._med_taken:
             self._var_med.set("用藥：已服 ✓")
             self._lbl_med.config(fg=config.COLOR_MED_DONE)
-            self._med_indicator.update(1.0, "✓", config.COLOR_MED_DONE)
+            if not hasattr(self, '_last_med_taken') or self._last_med_taken != True:
+                self._last_med_taken = True
+                self._med_indicator.update(1.0, "✓", config.COLOR_MED_DONE)
         else:
             self._var_med.set(f"用藥：{self._med_hour:02d}:{self._med_minute:02d}")
             self._lbl_med.config(fg=config.COLOR_MED)
-            self._med_indicator.update(0.0, "未服", config.COLOR_MED)
+            if not hasattr(self, '_last_med_taken') or self._last_med_taken != False:
+                self._last_med_taken = False
+                self._med_indicator.update(0.0, "未服", config.COLOR_MED)
 
     # ── 音樂播放 ──────────────────────────────────────────
 
@@ -860,12 +993,44 @@ class ClockWindow:
 
     def _setup_drag(self):
         self._main.bind("<ButtonPress-1>", self._start_drag)
-        self._main.bind("<B1-Motion>", self._do_drag)
+        self._main.bind("<B1-Motion>", self._on_drag_motion)
         self._root.bind("<Motion>", self._edge_cursor)
         self._root.bind("<ButtonRelease-1>", self._end_resize)
+        self._last_cursor = ""
+        self._drag_pending = False
+        self._drag_latest_event = None
+        self._edge_cursor_pending = False
+        self._edge_latest_event = None
+
+    def _on_drag_motion(self, event):
+        """Store latest event, schedule one geometry update per frame."""
+        self._drag_latest_event = event
+        if not self._drag_pending:
+            self._drag_pending = True
+            self._root.after(16, self._flush_drag)
+
+    def _flush_drag(self):
+        """Apply the latest drag position (at most once per 16ms)."""
+        self._drag_pending = False
+        event = self._drag_latest_event
+        if event is None:
+            return
+        self._do_drag(event)
 
     def _edge_cursor(self, event):
-        """靠近邊緣時改變游標"""
+        """Throttled edge cursor — at most one check per 16ms."""
+        self._edge_latest_event = event
+        if not self._edge_cursor_pending:
+            self._edge_cursor_pending = True
+            self._root.after(16, self._flush_edge_cursor)
+
+    def _flush_edge_cursor(self):
+        """Check edge and update cursor (at most once per 16ms)."""
+        self._edge_cursor_pending = False
+        event = self._edge_latest_event
+        if event is None:
+            return
+
         w = self._root.winfo_width()
         h = self._root.winfo_height()
         e = self._EDGE
@@ -877,23 +1042,27 @@ class ClockWindow:
         on_top = y <= e
 
         if on_right and on_bottom:
-            self._root.config(cursor="size_nw_se")
+            cursor = "size_nw_se"
         elif on_left and on_top:
-            self._root.config(cursor="size_nw_se")
+            cursor = "size_nw_se"
         elif on_right and on_top:
-            self._root.config(cursor="size_ne_sw")
+            cursor = "size_ne_sw"
         elif on_left and on_bottom:
-            self._root.config(cursor="size_ne_sw")
+            cursor = "size_ne_sw"
         elif on_right:
-            self._root.config(cursor="sb_h_double_arrow")
+            cursor = "sb_h_double_arrow"
         elif on_left:
-            self._root.config(cursor="sb_h_double_arrow")
+            cursor = "sb_h_double_arrow"
         elif on_bottom:
-            self._root.config(cursor="sb_v_double_arrow")
+            cursor = "sb_v_double_arrow"
         elif on_top:
-            self._root.config(cursor="sb_v_double_arrow")
+            cursor = "sb_v_double_arrow"
         else:
-            self._root.config(cursor="")
+            cursor = ""
+
+        if cursor != self._last_cursor:
+            self._last_cursor = cursor
+            self._root.config(cursor=cursor)
 
     def _start_drag(self, event):
         w = self._root.winfo_width()
@@ -928,7 +1097,11 @@ class ClockWindow:
         if self._resize_edge:
             self._resize_start_x = event.x_root
             self._resize_start_y = event.y_root
-            self._resize_start_geo = self._root.geometry()
+            # Cache dimensions directly — avoids parsing geometry string each frame
+            self._resize_start_w = w
+            self._resize_start_h = h
+            self._resize_start_win_x = self._root.winfo_x()
+            self._resize_start_win_y = self._root.winfo_y()
             return
 
         # 拖曳模式
@@ -939,10 +1112,10 @@ class ClockWindow:
         if self._resize_edge:
             dx = event.x_root - self._resize_start_x
             dy = event.y_root - self._resize_start_y
-            geo = self._resize_start_geo
-            # 解析目前幾何 "WxH+X+Y"
-            parts = geo.replace("x", "+").split("+")
-            cur_w, cur_h, cur_x, cur_y = int(parts[0]), int(parts[1]), int(parts[2]), int(parts[3])
+            cur_w = self._resize_start_w
+            cur_h = self._resize_start_h
+            cur_x = self._resize_start_win_x
+            cur_y = self._resize_start_win_y
             min_w, min_h = 200, 200
             edge = self._resize_edge
 
@@ -964,13 +1137,6 @@ class ClockWindow:
         else:
             x = event.x_root - self._drag_x
             y = event.y_root - self._drag_y
-            sw = self._root.winfo_screenwidth()
-            sh = self._root.winfo_screenheight()
-            geo = self._root.geometry()
-            parts = geo.replace("x", "+").split("+")
-            w, h = int(parts[0]), int(parts[1])
-            x = max(0, min(x, sw - w))
-            y = max(0, min(y, sh - h))
             self._root.geometry(f"+{x}+{y}")
 
     def _end_resize(self, event):

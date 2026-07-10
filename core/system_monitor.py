@@ -238,7 +238,7 @@ class SystemMonitor:
                                 if "core" in name or "cpu" in name:
                                     if best is None or float(sensor.Value) > best:
                                         best = float(sensor.Value)
-                        if best is not None:
+                        if best is not None and best > 0:
                             self.cpu_temp = best
                             return
             except Exception:
@@ -278,6 +278,11 @@ class SystemMonitor:
     def _update_cpu_util(self):
         try:
             import psutil
+            # First call to cpu_percent(interval=0) always returns 0;
+            # call it once at init to establish baseline if needed.
+            if not hasattr(self, '_psutil_cpu_inited'):
+                psutil.cpu_percent(interval=0)
+                self._psutil_cpu_inited = True
             self.cpu_util = psutil.cpu_percent(interval=0)
         except Exception:
             pass
