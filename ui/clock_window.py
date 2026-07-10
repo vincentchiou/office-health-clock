@@ -1108,13 +1108,9 @@ class ClockWindow:
             self._resize_start_win_y = self._root.winfo_y()
             return
 
-        # 拖曳模式：快取螢幕與視窗尺寸，避免每幀解析 geometry
+        # 拖曳模式
         self._drag_x = event.x_root - self._root.winfo_x()
         self._drag_y = event.y_root - self._root.winfo_y()
-        self._drag_win_w = w
-        self._drag_win_h = h
-        self._drag_sw = self._root.winfo_screenwidth()
-        self._drag_sh = self._root.winfo_screenheight()
 
     def _do_drag(self, event):
         if self._resize_edge:
@@ -1145,18 +1141,6 @@ class ClockWindow:
         else:
             x = event.x_root - self._drag_x
             y = event.y_root - self._drag_y
-            sw = self._drag_sw
-            sh = self._drag_sh
-            w = self._drag_win_w
-            h = self._drag_win_h
-            if x < 0:
-                x = 0
-            elif x > sw - w:
-                x = sw - w
-            if y < 0:
-                y = 0
-            elif y > sh - h:
-                y = sh - h
             self._root.geometry(f"+{x}+{y}")
 
     def _end_resize(self, event):
