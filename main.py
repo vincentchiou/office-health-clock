@@ -8,7 +8,7 @@ import random
 import sys
 import threading
 import tkinter as tk
-from datetime import datetime, time as dtime
+from datetime import date, datetime, time as dtime
 
 logging.basicConfig(
     level=logging.INFO,
@@ -43,18 +43,57 @@ DATA_DIR = os.path.join(BASE_DIR, "data")
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 
 
+def _coerce_int(value, default: int, min_value: int | None = None, max_value: int | None = None) -> int:
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        value = default
+    if min_value is not None:
+        value = max(min_value, value)
+    if max_value is not None:
+        value = min(max_value, value)
+    return value
+
+
+def normalize_settings(raw: dict) -> dict:
+    """Return settings with safe ranges so scheduler/datetime calls cannot crash."""
+    s = dict(config.DEFAULT_SETTINGS)
+    s.update(raw or {})
+    s["water_target_ml"] = _coerce_int(s.get("water_target_ml"), 2000, 100, 10000)
+    s["end_of_work_hour"] = _coerce_int(s.get("end_of_work_hour"), 17, 0, 23)
+    s["end_of_work_minute"] = _coerce_int(s.get("end_of_work_minute"), 30, 0, 59)
+    s["exercise_interval_minutes"] = _coerce_int(s.get("exercise_interval_minutes"), 50, 1, 240)
+    s["water_reminder_min_minutes"] = _coerce_int(s.get("water_reminder_min_minutes"), 30, 1, 240)
+    s["water_reminder_max_minutes"] = _coerce_int(s.get("water_reminder_max_minutes"), 90, 1, 240)
+    if s["water_reminder_min_minutes"] > s["water_reminder_max_minutes"]:
+        s["water_reminder_min_minutes"], s["water_reminder_max_minutes"] = (
+            s["water_reminder_max_minutes"],
+            s["water_reminder_min_minutes"],
+        )
+    s["med_hour"] = _coerce_int(s.get("med_hour"), 13, 0, 23)
+    s["med_minute"] = _coerce_int(s.get("med_minute"), 40, 0, 59)
+    s["window_x"] = _coerce_int(s.get("window_x"), -1)
+    s["window_y"] = _coerce_int(s.get("window_y"), -1)
+    valid_locations = {"auto"}
+    valid_locations.update(
+        val.get("name") for val in config.TAIWAN_LOCATIONS.values()
+        if isinstance(val, dict) and val.get("name")
+    )
+    if s.get("weather_location") not in valid_locations:
+        s["weather_location"] = "auto"
+    return s
+
+
 def load_settings() -> dict:
     os.makedirs(DATA_DIR, exist_ok=True)
     if os.path.exists(SETTINGS_FILE):
         try:
             with open(SETTINGS_FILE, "r", encoding="utf-8") as f:
                 loaded = json.load(f)
-            s = dict(config.DEFAULT_SETTINGS)
-            s.update(loaded)
-            return s
+            return normalize_settings(loaded)
         except (json.JSONDecodeError, OSError) as ex:
             logger.warning("Failed to load settings, using defaults: %s", ex)
-    return dict(config.DEFAULT_SETTINGS)
+    return normalize_settings({})
 
 
 def save_settings(s: dict):
@@ -192,6 +231,7 @@ def show_settings_dialog(root: tk.Tk, settings: dict, on_save):
             settings["weather_location"] = loc_val["name"]
         else:
             settings["weather_location"] = loc_val
+        settings.update(normalize_settings(settings))
         on_save(settings)
         dlg.destroy()
 
@@ -262,6 +302,7 @@ class App:
         self._exercise_elapsed = 0   # 已坐秒數
         self._exercise_interval_s = self._settings["exercise_interval_minutes"] * 60
         self._exercise_showing = False
+        self._current_day = date.today()
 
         self._water_showing = False
         self._last_water_remind_time = None   # datetime
@@ -327,6 +368,10 @@ class App:
     def _tick(self):
         # 跨日檢查
         self._tracker.check_and_reset_if_new_day()
+        today = date.today()
+        if today != self._current_day:
+            self._current_day = today
+            self._handle_new_day()
 
         # 更新時鐘顯示
         self._clock.tick()
@@ -341,6 +386,19 @@ class App:
                 self._show_exercise()
 
         self._scheduler.schedule("tick", 1000, self._tick)
+
+    def _handle_new_day(self):
+        self._exercise_elapsed = 0
+        self._water_showing = False
+        self._med_showing = False
+        self._scheduler.cancel("water_remind")
+        self._scheduler.cancel("med_remind")
+        self._scheduler.cancel("eow_remind")
+        self._sync_water_display()
+        self._sync_med_display()
+        self._schedule_water_reminder()
+        self._schedule_med_reminder()
+        self._schedule_eow_reminder()
 
     # ── 久坐提醒 ─────────────────────────────────────
 
@@ -482,15 +540,17 @@ class App:
 
     def _on_music_track_change(self, track):
         """音樂曲目變更回呼"""
-        if track:
-            self._clock.set_music_state(True, track.title)
-        else:
-            self._clock.set_music_state(False)
+        def _apply():
+            if track:
+                self._clock.set_music_state(True, track.title)
+            else:
+                self._clock.set_music_state(False)
+        self._root.after(0, _apply)
 
     def _on_music_error(self, msg: str):
         """音樂播放錯誤回呼"""
         logger.warning("Music error: %s", msg)
-        self._clock.set_music_state(False, "播放錯誤")
+        self._root.after(0, lambda: self._clock.set_music_state(False, "播放錯誤"))
 
     # ── 工具 ──────────────────────────────────────────
 
@@ -532,12 +592,12 @@ class App:
 
     def _on_settings(self):
         def _save(new_settings):
-            self._settings.update(new_settings)
+            self._settings.update(normalize_settings(new_settings))
             save_settings(self._settings)
             # 更新 tracker 目標
-            self._tracker.set_target(new_settings["water_target_ml"])
+            self._tracker.set_target(self._settings["water_target_ml"])
             # 更新久坐間隔
-            self._exercise_interval_s = new_settings["exercise_interval_minutes"] * 60
+            self._exercise_interval_s = self._settings["exercise_interval_minutes"] * 60
             # 更新天氣地區
             self._apply_weather_location()
             self._refresh_weather()

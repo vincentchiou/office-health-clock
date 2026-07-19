@@ -2,7 +2,7 @@
 
 一款常駐於桌面角落的辦公室健康小幫手，幫助久坐上班族養成運動、喝水、按時服藥的好習慣。
 
-![Python](https://img.shields.io/badge/Python-3.10+-blue) ![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey) ![License](https://img.shields.io/badge/License-MIT-green) ![Version](https://img.shields.io/badge/Version-2.3-brightgreen)
+![Python](https://img.shields.io/badge/Python-3.10+-blue) ![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey) ![License](https://img.shields.io/badge/License-MIT-green) ![Version](https://img.shields.io/badge/Version-2.4-brightgreen)
 
 ---
 
@@ -235,6 +235,14 @@ MIT License — 自由使用、修改、分享。
 ---
 
 ## 更新紀錄
+
+### v2.4 (2026-07-19)
+
+- **設定防呆**：載入與儲存設定時會自動修正常用數值範圍，避免錯誤小時、分鐘、負數間隔或喝水提醒 min/max 顛倒導致程式崩潰。
+- **跨日排程修正**：長時間常駐到隔天時，會重新同步喝水、用藥與下班前提醒排程。
+- **音樂播放穩定性**：修正 YouTube 音訊格式清單缺漏時可能發生的 `best` 未定義錯誤，並保留 fallback 播放流程。
+- **UI 執行緒安全**：音樂播放背景執行緒回呼改由 Tkinter 主執行緒更新 UI，降低不穩定閃退風險。
+- **測試流程補強**：新增 `requirements-dev.txt` 記錄 pytest 開發依賴，並修正 UI 測試函式回傳值警告；目前測試為 35 passed。
 
 ### v2.3 (2026-07-10)
 

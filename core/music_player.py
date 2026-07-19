@@ -225,8 +225,11 @@ class MusicPlayer:
                 
             # 優先抓較小的可用音訊格式，降低下載等待時間
             audio_url = None
-            ext = 'webm'
-            formats = [f for f in info.get('formats', []) if f.get('vcodec') == 'none' and f.get('acodec') != 'none']
+            selected_format_id = None
+            formats = [
+                f for f in info.get('formats', [])
+                if f.get('vcodec') == 'none' and f.get('acodec') != 'none'
+            ]
             if formats:
                 preferred = [f for f in formats if f.get('ext') in ('m4a', 'mp3')]
                 candidates = preferred or formats
@@ -238,11 +241,10 @@ class MusicPlayer:
                     ),
                 )
                 audio_url = best.get('url')
-                ext = best.get('ext', 'webm')
+                selected_format_id = best.get('format_id')
 
             if not audio_url:
                 audio_url = info.get('url')
-                ext = info.get('ext', 'webm')
 
             if not audio_url:
                 logger.warning("No audio URL found for %s", track.title)
@@ -257,7 +259,7 @@ class MusicPlayer:
             ydl_opts = {
                 'quiet': True,
                 'no_warnings': True,
-                'format': f"{best.get('format_id')}" if best.get('format_id') else 'bestaudio/best',
+                'format': str(selected_format_id) if selected_format_id else 'bestaudio/best',
                 'outtmpl': outtmpl,
             }
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
